@@ -1,5 +1,5 @@
 import type { TicketType } from "@/features/tickets";
-import type { CertificateTeamRole, CertificateTemplate } from "./template";
+import type { CertificateRecognitionRole, CertificateTeamRole, CertificateTemplate } from "./template";
 
 /** What the server knows about one signed-in person in a given edition when evaluating certificate eligibility. */
 export interface EligibilityCandidate {
@@ -17,16 +17,19 @@ export interface EligibilityCandidate {
   isSpeaker: boolean;
   /** Role in `events/{eventId}/team/{uid}`, or `null`. */
   editionTeamRole: CertificateTeamRole | null;
+  /** Persistent recognition roles in `events/{eventId}/certificateRoles/{email}` (survive staff demotion). */
+  recognitionRoles?: readonly CertificateRecognitionRole[];
 }
 
 export type EligibilityMatch =
-  | { eligible: true; via: "email" | "speaker" | "team" | "ticket" | "all" }
+  | { eligible: true; via: "email" | "speaker" | "recognition" | "team" | "ticket" | "all" }
   | { eligible: false; reason: "not-published" | "missing-background" | "attendance-required" | "not-eligible" };
 
 /**
  * Pure policy deciding whether a person may claim a given certificate template.
- * Explicit allowances (manual email list, linked speakers, edition team roles) grant access directly
- * without requiring an attendee entrance check-in; attendee rules (`all`, `tickets`) optionally enforce `attendedAt`.
+ * Explicit allowances (manual email list, linked speakers, persistent recognition roles, edition team roles)
+ * grant access directly without requiring an attendee entrance check-in; attendee rules (`all`, `tickets`)
+ * optionally enforce `attendedAt`.
  */
 export function evaluateEligibility(
   template: Pick<CertificateTemplate, "published" | "background" | "eligibility">,
@@ -43,6 +46,15 @@ export function evaluateEligibility(
   }
   if (eligibility.includeSpeakers && candidate.isSpeaker) {
     return { eligible: true, via: "speaker" };
+  }
+  const recognitionRoles = candidate.recognitionRoles ?? [];
+  const includeRecognition = eligibility.includeRecognitionRoles ?? [];
+  if (
+    includeRecognition.some(
+      (role) => recognitionRoles.includes(role) || (role === "organizer" && candidate.editionTeamRole === "organizer"),
+    )
+  ) {
+    return { eligible: true, via: "recognition" };
   }
   if (candidate.editionTeamRole && eligibility.includeTeamRoles.includes(candidate.editionTeamRole)) {
     return { eligible: true, via: "team" };

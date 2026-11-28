@@ -94,10 +94,13 @@ export const TICKET_HOLDERS_COLLECTION = "ticketHolders";
 export const CERTIFICATE_TEMPLATES_COLLECTION = "certificateTemplates";
 /** Per-edition claim records (`events/{eventId}/certificateClaims/{uid}_{templateId}`): idempotency lock and edition index. Server only. */
 export const CERTIFICATE_CLAIMS_COLLECTION = "certificateClaims";
+/** Persistent recognition roles per edition (`events/{eventId}/certificateRoles/{encodedEmail}`): volunteer, sponsor, organizer. Personal data: server only, never copied to another edition. */
+export const CERTIFICATE_ROLES_COLLECTION = "certificateRoles";
 
 export type EventCollection =
   | typeof CERTIFICATE_TEMPLATES_COLLECTION
   | typeof CERTIFICATE_CLAIMS_COLLECTION
+  | typeof CERTIFICATE_ROLES_COLLECTION
   | typeof SPEAKERS_COLLECTION
   | typeof POLLS_COLLECTION
   | typeof RAFFLE_PRIZES_COLLECTION

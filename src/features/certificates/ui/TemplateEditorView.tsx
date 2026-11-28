@@ -4,10 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ImageField, type ImageRef, type UploadImageAction } from "@/features/media";
 import { copy } from "@/shared/copy/es";
-import { Button, ButtonLink, Card, InlineAlert, TextField } from "@/shared/ui";
+import { Button, ButtonLink, Card, InlineAlert, SelectField, TextField } from "@/shared/ui";
 import {
   DEFAULT_TEMPLATE_HEIGHT,
   DEFAULT_TEMPLATE_WIDTH,
+  RECIPIENT_NAME_MODES,
   defaultCertificateEligibility,
   defaultCertificateFields,
   formatIsoDate,
@@ -15,6 +16,7 @@ import {
   type CertificateEligibility,
   type CertificateFieldPlacement,
   type CertificateTemplate,
+  type RecipientNameMode,
 } from "../domain/template";
 import type { SaveCertificateTemplateAction } from "./actions";
 import { downloadCertificatePdf, downloadCertificatePng } from "./render-certificate";
@@ -48,6 +50,7 @@ export function TemplateEditorView({ mode, editionName, initial, save, upload, b
   const [linkedinOrganizationId, setLinkedinOrganizationId] = useState(initial?.linkedinOrganizationId ?? "");
   const [issueDateText, setIssueDateText] = useState(initial?.issueDateText ?? "");
   const [issueDate, setIssueDate] = useState(formatIsoDate(initial?.issueDate ?? null));
+  const [recipientNameMode, setRecipientNameMode] = useState<RecipientNameMode>(initial?.recipientNameMode ?? "person");
   const [background, setBackground] = useState<ImageRef | null>(initial?.background ?? null);
   const [width, setWidth] = useState(initial?.width ?? DEFAULT_TEMPLATE_WIDTH);
   const [height, setHeight] = useState(initial?.height ?? DEFAULT_TEMPLATE_HEIGHT);
@@ -124,6 +127,7 @@ export function TemplateEditorView({ mode, editionName, initial, save, upload, b
         linkedinOrganizationId: linkedinOrganizationId.trim() || null,
         issueDateText: issueDateText.trim() || null,
         issueDate: issueDate.trim() || null,
+        recipientNameMode,
         backgroundPath: background?.path ?? null,
         width,
         height,
@@ -295,6 +299,14 @@ export function TemplateEditorView({ mode, editionName, initial, save, upload, b
             value={issueDate}
             disabled={pending}
             onChange={(event) => setIssueDate(event.target.value)}
+          />
+          <SelectField
+            label={t.form.recipientNameMode}
+            hint={t.form.recipientNameModeHint}
+            value={recipientNameMode}
+            disabled={pending}
+            options={RECIPIENT_NAME_MODES.map((item) => ({ value: item, label: t.form.recipientNameModes[item] }))}
+            onChange={(event) => setRecipientNameMode(event.target.value as RecipientNameMode)}
           />
         </div>
       </Card>

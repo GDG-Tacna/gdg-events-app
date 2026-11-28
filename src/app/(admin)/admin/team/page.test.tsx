@@ -7,6 +7,7 @@ vi.mock("@/app-shell/admin/invite.actions", () => ({ createInviteAction: async (
 vi.mock("@/app-shell/admin/team.actions", () => ({
   grantRoleAction: async () => ({ ok: true, member: null }),
   revokeRoleAction: async () => ({ ok: true, member: null }),
+  demoteStaffAction: async () => ({ ok: true, demoted: 0, preserved: 0, failed: [] }),
 }));
 
 vi.mock("@/app-shell/composition/edition.server", () => ({ currentEditionId: async () => "devfest-2026" }));

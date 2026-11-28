@@ -8,6 +8,7 @@ import {
   CERTIFICATE_FIELD_KINDS,
   CERTIFICATE_FONT_FAMILIES,
   CERTIFICATE_FONT_WEIGHTS,
+  CERTIFICATE_RECOGNITION_ROLES,
   CERTIFICATE_TEAM_ROLES,
   CERTIFICATE_TEXT_ALIGNS,
   DEFAULT_TEMPLATE_HEIGHT,
@@ -21,10 +22,12 @@ import {
   type CertificateFieldPlacement,
   type CertificateFontFamily,
   type CertificateFontWeight,
+  type CertificateRecognitionRole,
   type CertificateTeamRole,
   type CertificateTemplate,
   type CertificateTextAlign,
 } from "../../domain/template";
+import { isRecipientNameMode, type RecipientNameMode } from "../../domain/name";
 
 export function toDate(value: unknown): Date | null {
   if (value instanceof Timestamp) return value.toDate();
@@ -84,6 +87,11 @@ function parseEligibility(raw: unknown): CertificateEligibility {
   const includeTeamRoles = Array.isArray(data.includeTeamRoles)
     ? data.includeTeamRoles.filter((role): role is CertificateTeamRole => (CERTIFICATE_TEAM_ROLES as readonly string[]).includes(role as string))
     : [];
+  const includeRecognitionRoles = Array.isArray(data.includeRecognitionRoles)
+    ? data.includeRecognitionRoles.filter((role): role is CertificateRecognitionRole =>
+        (CERTIFICATE_RECOGNITION_ROLES as readonly string[]).includes(role as string),
+      )
+    : [];
   const allowedEmails = Array.isArray(data.allowedEmails)
     ? data.allowedEmails.filter((email): email is string => typeof email === "string" && email.includes("@"))
     : [];
@@ -93,6 +101,7 @@ function parseEligibility(raw: unknown): CertificateEligibility {
     allowedTickets,
     includeSpeakers: Boolean(data.includeSpeakers),
     includeTeamRoles,
+    includeRecognitionRoles,
     allowedEmails,
     requireAttendance: Boolean(data.requireAttendance),
   };
@@ -102,6 +111,7 @@ export function mapTemplateDoc(id: string, data: DocumentData | undefined): Cert
   if (!isTemplateId(id) || !data || typeof data.name !== "string" || data.name.trim() === "") return null;
   const rawFields = Array.isArray(data.fields) ? data.fields.map(parseField).filter((field): field is CertificateFieldPlacement => field !== null) : [];
   const background = typeof data.backgroundPath === "string" ? imageRefOf(data.backgroundPath, "certificate") : null;
+  const recipientNameMode: RecipientNameMode = isRecipientNameMode(data.recipientNameMode) ? data.recipientNameMode : "person";
   const createdAt = toDate(data.createdAt) ?? new Date(0);
   const updatedAt = toDate(data.updatedAt) ?? createdAt;
 
@@ -113,6 +123,7 @@ export function mapTemplateDoc(id: string, data: DocumentData | undefined): Cert
     linkedinOrganizationId: optStr(data.linkedinOrganizationId),
     issueDateText: optStr(data.issueDateText),
     issueDate: toDate(data.issueDate),
+    recipientNameMode,
     background,
     width: num(data.width, DEFAULT_TEMPLATE_WIDTH),
     height: num(data.height, DEFAULT_TEMPLATE_HEIGHT),
@@ -134,6 +145,7 @@ export function toTemplateDoc(template: CertificateTemplate): Record<string, unk
     linkedinOrganizationId: template.linkedinOrganizationId,
     issueDateText: template.issueDateText,
     issueDate: template.issueDate,
+    recipientNameMode: template.recipientNameMode,
     backgroundPath: template.background?.path ?? null,
     width: template.width,
     height: template.height,
@@ -156,6 +168,7 @@ export function toTemplateDoc(template: CertificateTemplate): Record<string, unk
       allowedTickets: [...template.eligibility.allowedTickets],
       includeSpeakers: template.eligibility.includeSpeakers,
       includeTeamRoles: [...template.eligibility.includeTeamRoles],
+      includeRecognitionRoles: [...template.eligibility.includeRecognitionRoles],
       allowedEmails: [...template.eligibility.allowedEmails],
       requireAttendance: template.eligibility.requireAttendance,
     },

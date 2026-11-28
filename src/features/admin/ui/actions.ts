@@ -6,8 +6,26 @@ export type ChangeRoleActionResult =
   | { ok: true; /** The member after a grant, or null after a revoke. */ member: TeamMember | null }
   | { ok: false; code: TeamErrorCode };
 
+export type StaffRecognitionChoice = "volunteer" | "sponsor" | "none";
+
 export type GrantRoleAction = (input: { email: string; role: ManagedRole }) => Promise<ChangeRoleActionResult>;
-export type RevokeRoleAction = (input: { email: string }) => Promise<ChangeRoleActionResult>;
+export type RevokeRoleAction = (input: {
+  email: string;
+  preserveRecognition?: StaffRecognitionChoice;
+  certificateDisplayName?: string | null;
+}) => Promise<ChangeRoleActionResult>;
+
+export interface DemoteStaffEntry {
+  email: string;
+  recognition: StaffRecognitionChoice;
+  displayName?: string | null;
+}
+
+export type DemoteStaffActionResult =
+  | { ok: true; demoted: number; preserved: number; failed: readonly string[] }
+  | { ok: false; code: TeamErrorCode };
+
+export type DemoteStaffAction = (input: { entries: readonly DemoteStaffEntry[] }) => Promise<DemoteStaffActionResult>;
 
 /** A station a staff account can be limited to, as the Equipo screen lists it. */
 export interface StationOption {

@@ -3,7 +3,7 @@ import { createInviteAction, revokeInviteAction } from "@/app-shell/admin/invite
 import { inviteDeps, teamDeps } from "@/app-shell/composition/admin.server";
 import { currentEditionId } from "@/app-shell/composition/edition.server";
 import { setStaffScopeAction } from "@/app-shell/admin/staff-scope.action";
-import { grantRoleAction, revokeRoleAction } from "@/app-shell/admin/team.actions";
+import { demoteStaffAction, grantRoleAction, revokeRoleAction } from "@/app-shell/admin/team.actions";
 import { checkpointAdminDeps, staffScopeDeps } from "@/app-shell/composition/checkpoint-admin.server";
 import { requireRole } from "@/app-shell/guards";
 import { InvitesPanel, MANAGED_ROLES, TeamView, type StationOption } from "@/features/admin";
@@ -48,6 +48,7 @@ export default async function AdminTeamPage() {
           currentUid={session.uid}
           grant={grantRoleAction}
           revoke={revokeRoleAction}
+          demoteStaff={canEdit ? demoteStaffAction : undefined}
           assignable={assignable}
           eventId={eventId}
           staffScopes={scopes.value}

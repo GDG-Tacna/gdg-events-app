@@ -97,16 +97,42 @@ describe("TeamView revoke", () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("revokes by email once confirmed, says the person must sign in again and refreshes the list", async () => {
+  it("revokes staff by email once confirmed (preserving volunteer recognition by default), announces it and refreshes", async () => {
     const { revoke, user } = setup();
 
     await user.click(trash("ana@example.com"));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: t.confirm }));
 
-    expect(revoke).toHaveBeenCalledWith({ email: "ana@example.com" });
-    expect(await screen.findByText("Se quitó el rol a ana@example.com. Deberá volver a iniciar sesión.")).toHaveAttribute("role", "status");
+    expect(revoke).toHaveBeenCalledWith({
+      email: "ana@example.com",
+      preserveRecognition: "volunteer",
+      certificateDisplayName: null,
+    });
+    expect(
+      await screen.findByText("Se quitó el rol a ana@example.com (regresa a cadete) y se conservó su certificado de Voluntario."),
+    ).toHaveAttribute("role", "status");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(router.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets an admin preserve sponsor recognition with a brand name or bulk-demote all staff to cadets", async () => {
+    const demoteStaff = vi.fn(async () => ({ ok: true as const, demoted: 1, preserved: 1, failed: [] }));
+    const revoke = vi.fn<RevokeRoleAction>(async () => ({ ok: true, member: null }));
+    render(<TeamView members={[ME, ANA]} currentUid="me" grant={vi.fn()} revoke={revoke} demoteStaff={demoteStaff} eventId="devfest-2026" />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: t.demoteAllOpen }));
+    const dialog = screen.getByRole("dialog", { name: t.demoteAllTitle });
+    await user.selectOptions(within(dialog).getByLabelText(t.preserveLegend), "sponsor");
+    await user.type(within(dialog).getByLabelText(t.preserveBrandLabel), "Louis3D");
+    await user.click(within(dialog).getByRole("button", { name: t.demoteAllSubmit }));
+
+    expect(demoteStaff).toHaveBeenCalledWith({
+      entries: [{ email: "ana@example.com", recognition: "sponsor", displayName: "Louis3D" }],
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Se pasaron 1 cuentas de staff a cadetes (1 con reconocimiento de certificado conservado).",
+    );
   });
 
   it("shows the server's reason inside the dialog, which stays open", async () => {

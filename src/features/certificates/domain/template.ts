@@ -2,6 +2,14 @@ import type { ImageRef } from "@/features/media";
 import { TICKET_TYPES, includesCertificate, isTicketType, type TicketType } from "@/features/tickets";
 import { err, ok, type Result } from "@/shared/lib/result";
 import { certificateError, type CertificateError } from "./error";
+import { isRecipientNameMode, RECIPIENT_NAME_MODES, type RecipientNameMode } from "./name";
+import {
+  CERTIFICATE_RECOGNITION_ROLES,
+  isCertificateRecognitionRole,
+  type CertificateRecognitionRole,
+} from "./recognition";
+
+export { CERTIFICATE_RECOGNITION_ROLES, RECIPIENT_NAME_MODES, type CertificateRecognitionRole, type RecipientNameMode };
 
 export const DEFAULT_TEMPLATE_WIDTH = 2000;
 export const DEFAULT_TEMPLATE_HEIGHT = 1414;
@@ -75,6 +83,8 @@ export interface CertificateEligibility {
   allowedTickets: readonly TicketType[];
   includeSpeakers: boolean;
   includeTeamRoles: readonly CertificateTeamRole[];
+  /** Persistent edition recognition roles (`volunteer`, `sponsor`, `organizer`). */
+  includeRecognitionRoles: readonly CertificateRecognitionRole[];
   /** Normalized emails always allowed to claim (used for `mode === "manual"` and exceptions in `tickets`). */
   allowedEmails: readonly string[];
   /** Require an entrance check-in (`attendedAt != null`) for attendees qualifying via `all` or `tickets`. */
@@ -90,6 +100,8 @@ export interface CertificateTemplate {
   linkedinOrganizationId: string | null;
   issueDateText: string | null;
   issueDate: Date | null;
+  /** Whether recipients enter a personal full name (`"person"`) or a brand/organization name (`"organization"`, e.g. sponsors). */
+  recipientNameMode: RecipientNameMode;
   background: ImageRef | null;
   width: number;
   height: number;
@@ -113,6 +125,8 @@ export interface CertificateTemplateDraft {
   issueDateText?: string | null;
   /** ISO date `YYYY-MM-DD` or empty string. */
   issueDate?: string | null;
+  /** Defaults to `"person"` when omitted. */
+  recipientNameMode?: RecipientNameMode;
   /** Uploaded image path (under `public/{edition}/certificate/...`), `null` to remove, `undefined` to keep. */
   backgroundPath?: string | null;
   width: number;
@@ -123,6 +137,7 @@ export interface CertificateTemplateDraft {
     allowedTickets: readonly TicketType[];
     includeSpeakers: boolean;
     includeTeamRoles: readonly CertificateTeamRole[];
+    includeRecognitionRoles?: readonly CertificateRecognitionRole[];
     /** Either normalized emails or raw strings parsed/normalized by the server. */
     allowedEmails: readonly string[];
     requireAttendance: boolean;
@@ -264,9 +279,141 @@ export function defaultCertificateEligibility(): CertificateEligibility {
     allowedTickets: defaultCertificateTickets(),
     includeSpeakers: false,
     includeTeamRoles: [],
+    includeRecognitionRoles: [],
     allowedEmails: [],
     requireAttendance: false,
   };
+}
+
+/** Standard template IDs offered as a 1-click preset on any edition. */
+export const STANDARD_TEMPLATE_IDS = ["participacion", "speaker", "voluntario", "sponsor", "organizador"] as const;
+export type StandardTemplateId = (typeof STANDARD_TEMPLATE_IDS)[number];
+
+/**
+ * Generates the 5 standard customizable draft templates for any edition:
+ * Participación (asistentes), Speaker, Voluntario, Sponsor (organization name mode) and Organizador.
+ * Optional `baseFields`/`baseWidth`/`baseHeight` let an edition reuse the exact coordinates of an existing template.
+ */
+export function standardCertificateTemplates(input: {
+  editionName: string;
+  organizationName?: string;
+  linkedinOrganizationId?: string | null;
+  issueDateText?: string | null;
+  issueDate?: Date | null;
+  baseWidth?: number;
+  baseHeight?: number;
+  baseFields?: readonly CertificateFieldPlacement[];
+}): Array<{ id: StandardTemplateId; draft: CertificateTemplateDraft }> {
+  const organizationName = input.organizationName?.trim() || "GDG Tacna";
+  const issueDate = input.issueDate ? formatIsoDate(input.issueDate) : null;
+  const issueDateText = input.issueDateText ?? null;
+  const width = input.baseWidth ?? DEFAULT_TEMPLATE_WIDTH;
+  const height = input.baseHeight ?? DEFAULT_TEMPLATE_HEIGHT;
+  const fields = (input.baseFields && input.baseFields.length > 0 ? input.baseFields : defaultCertificateFields()).map((field) => ({ ...field }));
+  const base = {
+    organizationName,
+    linkedinOrganizationId: input.linkedinOrganizationId ?? null,
+    issueDateText,
+    issueDate,
+    backgroundPath: null,
+    width,
+    height,
+    fields,
+    published: false,
+  };
+
+  return [
+    {
+      id: "participacion",
+      draft: {
+        ...base,
+        name: "Certificado de participación",
+        credentialTitle: `${input.editionName} - Certificado de Participación`,
+        recipientNameMode: "person",
+        eligibility: {
+          mode: "tickets",
+          allowedTickets: defaultCertificateTickets(),
+          includeSpeakers: false,
+          includeTeamRoles: [],
+          includeRecognitionRoles: [],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      },
+    },
+    {
+      id: "speaker",
+      draft: {
+        ...base,
+        name: "Certificado de Speaker",
+        credentialTitle: `${input.editionName} - Certificado de Speaker`,
+        recipientNameMode: "person",
+        eligibility: {
+          mode: "manual",
+          allowedTickets: [],
+          includeSpeakers: true,
+          includeTeamRoles: [],
+          includeRecognitionRoles: [],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      },
+    },
+    {
+      id: "voluntario",
+      draft: {
+        ...base,
+        name: "Certificado de Voluntario",
+        credentialTitle: `${input.editionName} - Certificado de Voluntario`,
+        recipientNameMode: "person",
+        eligibility: {
+          mode: "manual",
+          allowedTickets: [],
+          includeSpeakers: false,
+          includeTeamRoles: [],
+          includeRecognitionRoles: ["volunteer"],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      },
+    },
+    {
+      id: "sponsor",
+      draft: {
+        ...base,
+        name: "Certificado de Sponsor",
+        credentialTitle: `${input.editionName} - Certificado de Sponsor`,
+        recipientNameMode: "organization",
+        eligibility: {
+          mode: "manual",
+          allowedTickets: [],
+          includeSpeakers: false,
+          includeTeamRoles: [],
+          includeRecognitionRoles: ["sponsor"],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      },
+    },
+    {
+      id: "organizador",
+      draft: {
+        ...base,
+        name: "Certificado de Organizador",
+        credentialTitle: `${input.editionName} - Certificado de Organizador`,
+        recipientNameMode: "person",
+        eligibility: {
+          mode: "manual",
+          allowedTickets: [],
+          includeSpeakers: false,
+          includeTeamRoles: ["organizer"],
+          includeRecognitionRoles: ["organizer"],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      },
+    },
+  ];
 }
 
 /** Splits pasted text (newlines, commas, semicolons or tabs) into normalized deduplicated emails + invalid entries. */
@@ -321,6 +468,7 @@ export interface ValidatedTemplateData {
   linkedinOrganizationId: string | null;
   issueDateText: string | null;
   issueDate: Date | null;
+  recipientNameMode: RecipientNameMode;
   width: number;
   height: number;
   fields: CertificateFieldPlacement[];
@@ -353,6 +501,10 @@ export function validateTemplateDraft(draft: CertificateTemplateDraft): Result<V
 
   const parsedDate = parseIssueDate(draft.issueDate);
   if (!parsedDate.ok) return parsedDate;
+
+  const rawNameMode = draft.recipientNameMode ?? "person";
+  if (!isRecipientNameMode(rawNameMode)) return err(certificateError("invalid-fields"));
+  const recipientNameMode: RecipientNameMode = rawNameMode;
 
   if (!isFiniteInRange(draft.width, TEMPLATE_MIN_SIDE, TEMPLATE_MAX_SIDE) || !isFiniteInRange(draft.height, TEMPLATE_MIN_SIDE, TEMPLATE_MAX_SIDE)) {
     return err(certificateError("invalid-fields"));
@@ -421,6 +573,12 @@ export function validateTemplateDraft(draft: CertificateTemplateDraft): Result<V
   }
   const includeTeamRoles = CERTIFICATE_TEAM_ROLES.filter((role) => rawElig.includeTeamRoles.includes(role));
 
+  const rawRecognition = rawElig.includeRecognitionRoles ?? [];
+  if (!Array.isArray(rawRecognition) || !rawRecognition.every(isCertificateRecognitionRole)) {
+    return err(certificateError("invalid-eligibility"));
+  }
+  const includeRecognitionRoles = CERTIFICATE_RECOGNITION_ROLES.filter((role) => rawRecognition.includes(role));
+
   if (!Array.isArray(rawElig.allowedEmails) || rawElig.allowedEmails.length > ALLOWED_EMAILS_MAX) {
     return err(certificateError("invalid-eligibility"));
   }
@@ -439,10 +597,11 @@ export function validateTemplateDraft(draft: CertificateTemplateDraft): Result<V
 
   const includeSpeakers = Boolean(rawElig.includeSpeakers);
   const requireAttendance = Boolean(rawElig.requireAttendance);
-  if (rawElig.mode === "tickets" && allowedTickets.length === 0 && allowedEmails.length === 0 && !includeSpeakers && includeTeamRoles.length === 0) {
+  const hasExplicitRule = allowedEmails.length > 0 || includeSpeakers || includeTeamRoles.length > 0 || includeRecognitionRoles.length > 0;
+  if (rawElig.mode === "tickets" && allowedTickets.length === 0 && !hasExplicitRule) {
     return err(certificateError("invalid-eligibility"));
   }
-  if (rawElig.mode === "manual" && allowedEmails.length === 0 && !includeSpeakers && includeTeamRoles.length === 0) {
+  if (rawElig.mode === "manual" && !hasExplicitRule) {
     return err(certificateError("invalid-eligibility"));
   }
 
@@ -453,6 +612,7 @@ export function validateTemplateDraft(draft: CertificateTemplateDraft): Result<V
     linkedinOrganizationId,
     issueDateText,
     issueDate: parsedDate.value,
+    recipientNameMode,
     width,
     height,
     fields,
@@ -461,6 +621,7 @@ export function validateTemplateDraft(draft: CertificateTemplateDraft): Result<V
       allowedTickets,
       includeSpeakers,
       includeTeamRoles,
+      includeRecognitionRoles,
       allowedEmails,
       requireAttendance,
     },

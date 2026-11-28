@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { interpolate } from "@/shared/lib/format";
 import { copy } from "@/shared/copy/es";
 import type { ManagedRole } from "../domain/team";
-import type { GrantRoleAction, RevokeRoleAction } from "./actions";
+import type { GrantRoleAction, RevokeRoleAction, StaffRecognitionChoice } from "./actions";
 
 export type TeamNotice =
   | { kind: "success"; text: string }
@@ -43,17 +43,31 @@ export function useTeamActions(grant: GrantRoleAction, revoke: RevokeRoleAction,
   );
 
   const revokeRole = useCallback(
-    async (email: string): Promise<boolean> => {
+    async (
+      email: string,
+      options?: { preserveRecognition?: StaffRecognitionChoice; certificateDisplayName?: string | null },
+    ): Promise<boolean> => {
       setStatus("revoking");
       setNotice(null);
-      const result = await revoke({ email });
+      const result = await revoke({
+        email,
+        ...(options?.preserveRecognition ? { preserveRecognition: options.preserveRecognition } : {}),
+        ...(options?.certificateDisplayName !== undefined ? { certificateDisplayName: options.certificateDisplayName } : {}),
+      });
       setStatus("idle");
 
       if (!result.ok) {
         setNotice({ kind: "error", text: copy.admin.team.errors[result.code] });
         return false;
       }
-      setNotice({ kind: "success", text: interpolate(copy.admin.team.revoked, { email }) });
+      const preserved = options?.preserveRecognition === "volunteer" || options?.preserveRecognition === "sponsor";
+      setNotice({
+        kind: "success",
+        text: interpolate(preserved ? copy.admin.team.revokedPreserved : copy.admin.team.revoked, {
+          email,
+          recognition: preserved ? copy.admin.team.recognitions[options.preserveRecognition!] : "",
+        }),
+      });
       onChanged();
       return true;
     },

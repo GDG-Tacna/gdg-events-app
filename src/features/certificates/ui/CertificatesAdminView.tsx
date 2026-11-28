@@ -5,18 +5,24 @@ import { useState } from "react";
 import { copy } from "@/shared/copy/es";
 import { interpolate } from "@/shared/lib/format";
 import { Button, ButtonLink, Card, Icon, InlineAlert, Thumbnail, useConfirm } from "@/shared/ui";
-import type { CertificateEligibility, CertificateTemplateSummary } from "../domain/template";
-import type { DeleteCertificateTemplateAction, ToggleCertificatePublishedAction } from "./actions";
+import { STANDARD_TEMPLATE_IDS, type CertificateEligibility, type CertificateTemplateSummary } from "../domain/template";
+import type {
+  DeleteCertificateTemplateAction,
+  SeedStandardTemplatesAction,
+  ToggleCertificatePublishedAction,
+} from "./actions";
 
 export interface CertificatesAdminViewProps {
   templates: readonly CertificateTemplateSummary[];
   canDelete: boolean;
   togglePublished: ToggleCertificatePublishedAction;
   remove: DeleteCertificateTemplateAction;
+  seedStandard?: SeedStandardTemplatesAction;
   hrefs: {
     create: string;
     editBase: string;
     issued: string;
+    roles?: string;
   };
 }
 
@@ -32,20 +38,47 @@ function eligibilityBadges(eligibility: CertificateEligibility): string[] {
   } else {
     tags.push(t.eligibilitySummary.manual);
   }
+  const recognition = eligibility.includeRecognitionRoles ?? [];
   if (eligibility.includeSpeakers) tags.push(t.eligibilitySummary.speakers);
+  if (recognition.includes("volunteer")) tags.push(t.eligibilitySummary.volunteer);
+  if (recognition.includes("sponsor")) tags.push(t.eligibilitySummary.sponsor);
+  if (recognition.includes("organizer") || eligibility.includeTeamRoles.includes("organizer")) tags.push(t.eligibilitySummary.organizer);
   if (eligibility.includeTeamRoles.includes("staff")) tags.push(t.eligibilitySummary.staff);
-  if (eligibility.includeTeamRoles.includes("organizer")) tags.push(t.eligibilitySummary.organizer);
   if (eligibility.allowedEmails.length > 0) tags.push(interpolate(t.eligibilitySummary.emails, { n: String(eligibility.allowedEmails.length) }));
   if (eligibility.requireAttendance && eligibility.mode !== "manual") tags.push(t.eligibilitySummary.attendance);
   return tags;
 }
 
-/** Admin overview of the edition's certificate templates, with quick publish toggles and link to issued certificates. */
-export function CertificatesAdminView({ templates, canDelete, togglePublished, remove, hrefs }: CertificatesAdminViewProps) {
+/** Admin overview of the edition's certificate templates, with quick publish toggles, standard preset seeding and links to roles/issued. */
+export function CertificatesAdminView({ templates, canDelete, togglePublished, remove, seedStandard, hrefs }: CertificatesAdminViewProps) {
   const router = useRouter();
   const { confirm, dialog } = useConfirm();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  const existingIds = new Set(templates.map((tpl) => tpl.id));
+  const hasMissingStandard = STANDARD_TEMPLATE_IDS.some((id) => !existingIds.has(id));
+
+  async function onSeedStandard() {
+    if (!seedStandard || seeding || busyId) return;
+    setSeeding(true);
+    setNotice(null);
+    const result = await seedStandard().catch(() => ({ ok: false as const, code: "unknown" as const }));
+    setSeeding(false);
+    if (!result.ok) {
+      setNotice({ kind: "error", text: t.errors[result.code] });
+      return;
+    }
+    setNotice({
+      kind: "success",
+      text:
+        result.value.createdCount > 0
+          ? interpolate(t.seededStandardDone, { n: String(result.value.createdCount) })
+          : t.seededStandardNone,
+    });
+    router.refresh();
+  }
 
   async function onTogglePublish(template: CertificateTemplateSummary) {
     if (busyId) return;
@@ -93,9 +126,19 @@ export function CertificatesAdminView({ templates, canDelete, togglePublished, r
           <p className="type-body text-muted-foreground">{t.subtitle}</p>
         </div>
         <div className="gap-space-2 flex flex-wrap">
+          {hrefs.roles ? (
+            <ButtonLink href={hrefs.roles} variant="secondary">
+              {t.viewRoles}
+            </ButtonLink>
+          ) : null}
           <ButtonLink href={hrefs.issued} variant="secondary">
             {t.viewIssued}
           </ButtonLink>
+          {seedStandard && hasMissingStandard ? (
+            <Button type="button" variant="secondary" loading={seeding} disabled={seeding || busyId !== null} onClick={() => void onSeedStandard()}>
+              {seeding ? t.seedingStandard : t.seedStandard}
+            </Button>
+          ) : null}
           <ButtonLink href={hrefs.create} variant="primary" className="gap-space-2">
             <Icon name="plus" size={18} />
             {t.create}

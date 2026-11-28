@@ -11,13 +11,17 @@ import {
   type CertificateTemplateDraft,
 } from "./template";
 import {
+  addEditionRecognitionsBatch,
   claimCertificate,
   createCertificateTemplate,
   deleteCertificateTemplate,
   getUserCertificatesOverview,
   issueManualCertificate,
+  removeEditionRecognition,
   renameIssuedCertificate,
   revokeIssuedCertificate,
+  saveEditionRecognition,
+  seedStandardCertificateTemplates,
   verifyCertificateByCode,
 } from "./use-cases";
 
@@ -33,6 +37,7 @@ const sampleTemplate = (overrides: Partial<CertificateTemplate> = {}): Certifica
   linkedinOrganizationId: null,
   issueDateText: "22 de Noviembre del 2026",
   issueDate: new Date("2026-11-22T12:00:00Z"),
+  recipientNameMode: "person",
   background: BG_REF,
   width: DEFAULT_TEMPLATE_WIDTH,
   height: DEFAULT_TEMPLATE_HEIGHT,
@@ -121,6 +126,14 @@ function makeDeps(overrides: Partial<CertificateDeps> = {}): CertificateDeps {
     editions: {
       current: vi.fn(async () => ok({ id: "devfest-2026", name: "DevFest Tacna 2026", startsAt: null, endsAt: null })),
       getById: vi.fn(async (id) => ok({ id, name: "DevFest Tacna 2026", startsAt: null, endsAt: null })),
+    },
+    recognitions: {
+      list: vi.fn(async () => ok([])),
+      upsert: vi.fn(async ({ email, roles, displayNames, now }) => ok({ email, roles, displayNames, updatedAt: now })),
+      addRoles: vi.fn(async ({ email, roles, displayNames, now }) =>
+        ok({ email, roles, displayNames: displayNames ?? {}, updatedAt: now }),
+      ),
+      remove: vi.fn(async () => ok(undefined)),
     },
     images: {
       ref: vi.fn((path, purpose) => (path.includes(`/${purpose}/`) ? { path, url: `/media/${path}` } : null)),
@@ -232,5 +245,121 @@ describe("certificate use cases", () => {
 
     const manual = await issueManualCertificate(deps, { uid: "a1", role: "admin" }, { templateId: "asistente", recipientName: "Angelo Leva", recipientEmail: "angelo@gdg.dev" });
     expect(manual.ok && manual.value.uid).toBeNull();
+  });
+
+  it("supports sponsor brand names (e.g. Louis3D), pre-filling from recognitionDisplayNames", async () => {
+    const sponsorTpl = sampleTemplate({
+      id: "sponsor",
+      name: "Certificado de Sponsor",
+      recipientNameMode: "organization",
+      eligibility: {
+        mode: "manual",
+        allowedTickets: [],
+        includeSpeakers: false,
+        includeTeamRoles: [],
+        includeRecognitionRoles: ["sponsor"],
+        allowedEmails: [],
+        requireAttendance: false,
+      },
+    });
+    const deps = makeDeps({
+      templates: {
+        list: vi.fn(async () => ok([sponsorTpl])),
+        get: vi.fn(async (id) => ok(id === "sponsor" ? sponsorTpl : null)),
+        getForEdition: vi.fn(async (_eventId, id) => ok(id === "sponsor" ? sponsorTpl : null)),
+        listAllPublished: vi.fn(async () =>
+          ok([{ edition: { id: "devfest-2026", name: "DevFest Tacna 2026", startsAt: null, endsAt: null }, template: sponsorTpl }]),
+        ),
+        create: vi.fn(async () => ok(undefined)),
+        update: vi.fn(async () => ok(undefined)),
+        remove: vi.fn(async () => ok(undefined)),
+        invalidate: vi.fn(),
+      },
+      eligibility: {
+        lookup: vi.fn(async ({ uid, email }) =>
+          ok({
+            candidate: {
+              uid,
+              email,
+              hasParticipant: true,
+              hasTicketHolder: false,
+              ticketType: "general" as const,
+              attendedAt: null,
+              isSpeaker: false,
+              editionTeamRole: null,
+              recognitionRoles: ["sponsor"] as const,
+            },
+            ticketHolderName: null,
+            speakerName: null,
+            recognitionDisplayNames: { sponsor: "Louis3D" },
+          }),
+        ),
+      },
+    });
+
+    const overview = await getUserCertificatesOverview(deps, { uid: "u-sp", email: "louis.lgga@gmail.com", displayName: "G A" });
+    expect(overview.ok).toBe(true);
+    if (overview.ok) {
+      expect(overview.value.claimable).toHaveLength(1);
+      expect(overview.value.claimable[0].suggestedName).toBe("Louis3D");
+      expect(overview.value.claimable[0].recipientNameMode).toBe("organization");
+    }
+
+    const claimed = await claimCertificate(
+      deps,
+      { uid: "u-sp", email: "louis.lgga@gmail.com", displayName: "G A" },
+      { eventId: "devfest-2026", templateId: "sponsor", recipientName: "Louis3D" },
+    );
+    expect(claimed.ok).toBe(true);
+    if (claimed.ok) expect(claimed.value.recipientName).toBe("Louis3D");
+  });
+
+  it("seeds missing standard templates without overwriting existing ones and manages recognition roles", async () => {
+    const existingParticipation = sampleTemplate({ id: "participacion", order: 0 });
+    const deps = makeDeps({
+      templates: {
+        list: vi.fn(async () => ok([existingParticipation])),
+        get: vi.fn(async () => ok(null)),
+        getForEdition: vi.fn(async () => ok(null)),
+        listAllPublished: vi.fn(async () => ok([])),
+        create: vi.fn(async () => ok(undefined)),
+        update: vi.fn(async () => ok(undefined)),
+        remove: vi.fn(async () => ok(undefined)),
+        invalidate: vi.fn(),
+      },
+    });
+
+    const seeded = await seedStandardCertificateTemplates(deps, { uid: "a1", role: "admin" });
+    expect(seeded.ok).toBe(true);
+    if (seeded.ok) {
+      expect(seeded.value.skipped).toEqual(["participacion"]);
+      expect(seeded.value.created.map((tpl) => tpl.id)).toEqual(["speaker", "voluntario", "sponsor", "organizador"]);
+      expect(seeded.value.created.find((tpl) => tpl.id === "sponsor")?.recipientNameMode).toBe("organization");
+    }
+
+    const saved = await saveEditionRecognition(
+      deps,
+      { uid: "a1", role: "admin" },
+      { email: "Louis.LGGA@gmail.com", roles: ["sponsor"], displayNames: { sponsor: "Louis3D" } },
+    );
+    expect(saved.ok).toBe(true);
+    if (saved.ok) {
+      expect(saved.value.email).toBe("louis.lgga@gmail.com");
+      expect(saved.value.displayNames).toEqual({ sponsor: "Louis3D" });
+    }
+
+    const batch = await addEditionRecognitionsBatch(
+      deps,
+      { uid: "a1", role: "admin" },
+      { role: "sponsor", rawLines: "louis.lgga@gmail.com (Louis3D)\ninvalid-line" },
+    );
+    expect(batch.ok).toBe(true);
+    if (batch.ok) {
+      expect(batch.value.saved).toHaveLength(1);
+      expect(batch.value.invalid).toEqual(["invalid-line"]);
+    }
+
+    const removed = await removeEditionRecognition(deps, { uid: "a1", role: "admin" }, { email: "louis.lgga@gmail.com" });
+    expect(removed).toEqual(ok({ email: "louis.lgga@gmail.com" }));
   });
 });

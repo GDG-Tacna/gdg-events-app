@@ -6,9 +6,11 @@ import { cn } from "@/shared/lib/utils";
 import { Card, TextAreaField } from "@/shared/ui";
 import {
   CERTIFICATE_ELIGIBILITY_MODES,
+  CERTIFICATE_RECOGNITION_ROLES,
   parseAllowedEmails,
   type CertificateEligibility,
   type CertificateEligibilityMode,
+  type CertificateRecognitionRole,
   type CertificateTeamRole,
 } from "../domain/template";
 
@@ -49,6 +51,19 @@ export function TemplateEligibilitySection({
     else next.delete(role);
     onChangeEligibility({ ...eligibility, includeTeamRoles: (["staff", "organizer"] as const).filter((item) => next.has(item)) });
   }
+
+  function toggleRecognitionRole(role: CertificateRecognitionRole, checked: boolean) {
+    const next = new Set(eligibility.includeRecognitionRoles ?? []);
+    if (checked) next.add(role);
+    else next.delete(role);
+    onChangeEligibility({
+      ...eligibility,
+      includeRecognitionRoles: CERTIFICATE_RECOGNITION_ROLES.filter((item) => next.has(item)),
+    });
+  }
+
+  const includesOrganizer =
+    (eligibility.includeRecognitionRoles ?? []).includes("organizer") || eligibility.includeTeamRoles.includes("organizer");
 
   return (
     <Card className="gap-space-5 flex flex-col">
@@ -116,20 +131,54 @@ export function TemplateEligibilitySection({
           <label className="border-line-strong bg-bg-deep px-space-3 py-space-2 type-body-sm text-foreground flex cursor-pointer items-center gap-2 rounded-md border">
             <input
               type="checkbox"
+              checked={(eligibility.includeRecognitionRoles ?? []).includes("volunteer")}
+              onChange={(event) => toggleRecognitionRole("volunteer", event.target.checked)}
+              className="accent-primary size-4"
+            />
+            <span>{t.includeVolunteers}</span>
+          </label>
+          <label className="border-line-strong bg-bg-deep px-space-3 py-space-2 type-body-sm text-foreground flex cursor-pointer items-center gap-2 rounded-md border">
+            <input
+              type="checkbox"
+              checked={(eligibility.includeRecognitionRoles ?? []).includes("sponsor")}
+              onChange={(event) => toggleRecognitionRole("sponsor", event.target.checked)}
+              className="accent-primary size-4"
+            />
+            <span>{t.includeSponsors}</span>
+          </label>
+          <label className="border-line-strong bg-bg-deep px-space-3 py-space-2 type-body-sm text-foreground flex cursor-pointer items-center gap-2 rounded-md border">
+            <input
+              type="checkbox"
+              checked={includesOrganizer}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                const nextTeam = new Set(eligibility.includeTeamRoles);
+                const nextRec = new Set(eligibility.includeRecognitionRoles ?? []);
+                if (checked) {
+                  nextTeam.add("organizer");
+                  nextRec.add("organizer");
+                } else {
+                  nextTeam.delete("organizer");
+                  nextRec.delete("organizer");
+                }
+                onChangeEligibility({
+                  ...eligibility,
+                  includeTeamRoles: (["staff", "organizer"] as const).filter((item) => nextTeam.has(item)),
+                  includeRecognitionRoles: CERTIFICATE_RECOGNITION_ROLES.filter((item) => nextRec.has(item)),
+                });
+              }}
+              className="accent-primary size-4"
+            />
+            <span>{t.includeOrganizers}</span>
+          </label>
+          <label className="border-line-strong bg-bg-deep px-space-3 py-space-2 type-body-sm text-foreground flex cursor-pointer items-center gap-2 rounded-md border">
+            <input
+              type="checkbox"
               checked={eligibility.includeTeamRoles.includes("staff")}
               onChange={(event) => toggleTeamRole("staff", event.target.checked)}
               className="accent-primary size-4"
             />
             <span>{t.includeStaff}</span>
-          </label>
-          <label className="border-line-strong bg-bg-deep px-space-3 py-space-2 type-body-sm text-foreground flex cursor-pointer items-center gap-2 rounded-md border">
-            <input
-              type="checkbox"
-              checked={eligibility.includeTeamRoles.includes("organizer")}
-              onChange={(event) => toggleTeamRole("organizer", event.target.checked)}
-              className="accent-primary size-4"
-            />
-            <span>{t.includeOrganizers}</span>
           </label>
         </div>
       </fieldset>

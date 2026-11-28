@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { deleteCertificateTemplateAction, toggleCertificatePublishedAction } from "@/app-shell/certificates/admin.actions";
+import {
+  deleteCertificateTemplateAction,
+  seedStandardTemplatesAction,
+  toggleCertificatePublishedAction,
+} from "@/app-shell/certificates/admin.actions";
 import { certificateDeps } from "@/app-shell/composition/certificates.server";
 import { mayDeleteItems } from "@/app-shell/deletion.server";
 import { requireRole } from "@/app-shell/guards";
@@ -33,10 +37,12 @@ export default async function AdminCertificatesPage() {
         canDelete={canDelete}
         togglePublished={toggleCertificatePublishedAction}
         remove={deleteCertificateTemplateAction}
+        seedStandard={seedStandardTemplatesAction}
         hrefs={{
           create: `${ROUTES.adminCertificates}/nueva`,
           editBase: ROUTES.adminCertificates,
           issued: ROUTES.adminCertificatesIssued,
+          roles: ROUTES.adminCertificatesRoles,
         }}
       />
     </ScreenEnter>

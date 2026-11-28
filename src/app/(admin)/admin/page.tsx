@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { adminAreaCards } from "@/app-shell/admin-nav";
+import { readUserCertificates } from "@/app-shell/composition/certificates.server";
 import { insightsDeps } from "@/app-shell/composition/insights.server";
 import { requireRole, teamPlayState } from "@/app-shell/guards";
 import { moduleSwitches } from "@/app-shell/modules.server";
 import { sectionLevels } from "@/app-shell/permissions.server";
 import { TeamPlayCallout } from "@/features/attendee";
+import { CertificatesDashboardCard } from "@/features/certificates";
 import { InsightsPanel } from "@/features/insights";
 import { getInsights } from "@/features/insights/server";
+import { FEATURES } from "@/shared/config/features";
 import { ROUTES } from "@/shared/config/routes";
 import { copy } from "@/shared/copy/es";
 import { ButtonLink, Icon, InlineAlert, ScreenEnter } from "@/shared/ui";
@@ -17,7 +20,21 @@ export const metadata: Metadata = { title: copy.admin.nav.home };
 export default async function AdminHomePage() {
   const session = await requireRole(["admin"]);
   // The numbers decorate the home: if they cannot be read, the shortcuts still work.
-  const [insights, modules, levels, play] = await Promise.all([getInsights(insightsDeps, { uid: session.uid, role: session.role }), moduleSwitches(), sectionLevels(session), teamPlayState(session.role, session.uid)]);
+  const [insights, modules, levels, play, certificates] = await Promise.all([
+    getInsights(insightsDeps, { uid: session.uid, role: session.role }),
+    moduleSwitches(),
+    sectionLevels(session),
+    teamPlayState(session.role, session.uid),
+    FEATURES.certificates
+      ? readUserCertificates({
+          uid: session.uid,
+          email: session.verifiedEmail ?? null,
+          displayName: session.displayName,
+        }).catch(() => null)
+      : null,
+  ]);
+  const certCounts = certificates?.ok ? { claimable: certificates.value.claimable.length, issued: certificates.value.issued.length } : null;
+  const showCertificates = certCounts !== null && (certCounts.claimable > 0 || certCounts.issued > 0);
 
   return (
     <ScreenEnter>
@@ -25,10 +42,22 @@ export default async function AdminHomePage() {
         <header className="gap-space-1 flex flex-col">
           <h1 className="type-title-xl text-foreground">{copy.admin.home.title}</h1>
           <p className="type-body text-muted-foreground">{copy.admin.home.intro}</p>
-          <ButtonLink href={ROUTES.teamCode} variant="secondary" className="mt-space-3 self-start">
-            {copy.teamCode.open}
-          </ButtonLink>
+          <div className="mt-space-3 gap-space-2 flex flex-wrap items-center">
+            <ButtonLink href={ROUTES.teamCode} variant="secondary">
+              {copy.teamCode.open}
+            </ButtonLink>
+            {showCertificates ? (
+              <ButtonLink href={ROUTES.certificates} variant="secondary" className="gap-space-2">
+                <Icon name="certificate" size={18} />
+                {copy.certificates.title}
+              </ButtonLink>
+            ) : null}
+          </div>
         </header>
+
+        {showCertificates ? (
+          <CertificatesDashboardCard claimableCount={certCounts.claimable} issuedCount={certCounts.issued} href={ROUTES.certificates} />
+        ) : null}
 
         {play !== "off" ? <TeamPlayCallout kind={play === "play" ? "toCadet" : "join"} href={play === "play" ? ROUTES.dashboard : ROUTES.onboarding} /> : null}
 

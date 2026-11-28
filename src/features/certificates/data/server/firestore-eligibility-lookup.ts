@@ -4,6 +4,7 @@ import { isTicketType, ticketTypeOf, type TicketType } from "@/features/tickets"
 import { getActiveEventId, type ActiveEventResolver } from "@/shared/lib/firebase/active-event";
 import { getAdminFirestore } from "@/shared/lib/firebase/admin";
 import {
+  CERTIFICATE_ROLES_COLLECTION,
   EDITION_TEAM_COLLECTION,
   PARTICIPANTS_COLLECTION,
   SPEAKERS_COLLECTION,
@@ -16,35 +17,47 @@ import { err, ok, type Result } from "@/shared/lib/result";
 import { isEventId } from "@/shared/types/event";
 import type { EligibilityCandidate } from "../../domain/eligibility";
 import type { CertificateEditionInfo, CertificateEditionInfoReader, EligibilityLookup } from "../../domain/ports";
+import type { CertificateRecognitionRole } from "../../domain/recognition";
 import type { CertificateTeamRole } from "../../domain/template";
 import { toDate } from "./certificate.mapper";
+import { mapRecognitionDoc, recognitionDocId } from "./firestore-recognition-store";
 
 const holderDocId = (email: string) => encodeURIComponent(email.trim().toLowerCase());
 
 /**
- * Reads participant profile, ticket holder import row, edition team role and linked speaker
- * in parallel for one `(eventId, uid, email)` tuple (at most 4 small reads).
+ * Reads participant profile, ticket holder import row, edition team role, persistent edition recognition roles
+ * and linked speaker in parallel for one `(eventId, uid, email)` tuple (at most 5 small reads).
  */
 export class FirestoreEligibilityLookup implements EligibilityLookup {
   constructor(private readonly getDb: () => Firestore = getAdminFirestore) {}
 
   async lookup(input: { eventId: string; uid: string; email: string | null }): Promise<
-    Result<{ candidate: EligibilityCandidate; ticketHolderName: string | null; speakerName: string | null }, { code: string }>
+    Result<
+      {
+        candidate: EligibilityCandidate;
+        ticketHolderName: string | null;
+        speakerName: string | null;
+        recognitionDisplayNames: Partial<Record<CertificateRecognitionRole, string>>;
+      },
+      { code: string }
+    >
   > {
     try {
       const db = this.getDb();
       const email = input.email ? input.email.trim().toLowerCase() : null;
 
-      const [participantSnap, holderSnap, teamSnap, speakersSnap] = await Promise.all([
+      const [participantSnap, holderSnap, teamSnap, recognitionSnap, speakersSnap] = await Promise.all([
         eventCollection(db, input.eventId, PARTICIPANTS_COLLECTION).doc(input.uid).get(),
         email ? eventCollection(db, input.eventId, TICKET_HOLDERS_COLLECTION).doc(holderDocId(email)).get() : Promise.resolve(null),
         eventCollection(db, input.eventId, EDITION_TEAM_COLLECTION).doc(input.uid).get(),
+        email ? eventCollection(db, input.eventId, CERTIFICATE_ROLES_COLLECTION).doc(recognitionDocId(email)).get() : Promise.resolve(null),
         eventCollection(db, input.eventId, SPEAKERS_COLLECTION).where("accountUid", "==", input.uid).get(),
       ]);
 
       const participant = participantSnap.exists ? participantSnap.data() : undefined;
       const holder = holderSnap?.exists ? holderSnap.data() : undefined;
       const team = teamSnap.exists ? teamSnap.data() : undefined;
+      const recognition = recognitionSnap?.exists ? mapRecognitionDoc(recognitionSnap.id, recognitionSnap.data()) : null;
       const activeSpeaker = speakersSnap.docs.find((doc) => doc.data().active !== false);
 
       let ticketType: TicketType | null = null;
@@ -67,12 +80,18 @@ export class FirestoreEligibilityLookup implements EligibilityLookup {
         attendedAt: toDate(participant?.attendedAt),
         isSpeaker: Boolean(activeSpeaker),
         editionTeamRole,
+        recognitionRoles: recognition?.roles ?? [],
       };
 
       const ticketHolderName = typeof holder?.fullName === "string" && holder.fullName.trim() !== "" ? holder.fullName : null;
       const speakerName = activeSpeaker && typeof activeSpeaker.data().name === "string" ? (activeSpeaker.data().name as string) : null;
 
-      return ok({ candidate, ticketHolderName, speakerName });
+      return ok({
+        candidate,
+        ticketHolderName,
+        speakerName,
+        recognitionDisplayNames: recognition?.displayNames ?? {},
+      });
     } catch (cause) {
       logServerError("certificates.eligibility.lookup", cause);
       return err({ code: "unknown" });
