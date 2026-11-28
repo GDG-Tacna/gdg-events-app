@@ -15,7 +15,15 @@ import { certificateError, type CertificateError } from "./error";
 import { suggestRecipientName, validateRecipientName } from "./name";
 import type { CertificateAdminActor, CertificateAuditAction, CertificateDeps, CertificateUserActor } from "./ports";
 import {
+  normalizeRecognitionEmail,
+  parseRecognitionBatch,
+  validateRecognitionInput,
+  type CertificateRecognitionEntry,
+  type CertificateRecognitionRole,
+} from "./recognition";
+import {
   isTemplateId,
+  standardCertificateTemplates,
   validateTemplateDraft,
   type CertificateTemplate,
   type CertificateTemplateDraft,
@@ -286,6 +294,11 @@ export async function getUserCertificatesOverview(
     const verdict = evaluateEligibility(template, lookup.value.candidate);
     if (!verdict.eligible) continue;
 
+    const recognitionDisplayName =
+      (template.eligibility.includeRecognitionRoles ?? [])
+        .map((role) => lookup.value.recognitionDisplayNames?.[role])
+        .find((name): name is string => typeof name === "string" && name.trim().length > 0) ?? null;
+
     claimable.push({
       eventId: edition.id,
       eventName: edition.name,
@@ -294,7 +307,9 @@ export async function getUserCertificatesOverview(
       credentialTitle: template.credentialTitle,
       organizationName: template.organizationName,
       issueDateText: template.issueDateText,
+      recipientNameMode: template.recipientNameMode ?? "person",
       suggestedName: suggestRecipientName({
+        recognitionDisplayName,
         ticketHolderName: lookup.value.ticketHolderName,
         speakerName: lookup.value.speakerName,
         accountDisplayName: actor.displayName,
@@ -316,8 +331,8 @@ export async function claimCertificate(
   input: { eventId: string; templateId: string; recipientName: string },
 ): Promise<Result<UserCertificateItem, CertificateError>> {
   if (!isTemplateId(input.templateId)) return err(certificateError("not-found"));
-  const checkedName = validateRecipientName(input.recipientName);
-  if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
+  const basicCheck = validateRecipientName(input.recipientName, "organization");
+  if (!basicCheck.ok) return err(certificateError("invalid-recipient-name"));
 
   const [templateResult, editionResult, lookupResult] = await Promise.all([
     deps.templates.getForEdition(input.eventId, input.templateId),
@@ -327,6 +342,9 @@ export async function claimCertificate(
   if (!templateResult.ok || !editionResult.ok || !lookupResult.ok) return err(certificateError("unknown"));
   const template = templateResult.value;
   if (!template) return err(certificateError("not-found"));
+
+  const checkedName = validateRecipientName(input.recipientName, template.recipientNameMode ?? "person");
+  if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
 
   const verdict = evaluateEligibility(template, lookupResult.value.candidate);
   if (!verdict.eligible) {
@@ -393,14 +411,24 @@ export async function listEditionCertificates(
 
 /** Admin correction for a typo in an already-locked certificate name. Audited. */
 export async function renameIssuedCertificate(
-  deps: Pick<CertificateDeps, "certificates" | "audit" | "now">,
+  deps: Pick<CertificateDeps, "certificates" | "audit" | "now"> & Partial<Pick<CertificateDeps, "templates">>,
   actor: CertificateAdminActor,
   input: { code: string; recipientName: string },
 ): Promise<Result<IssuedCertificate, CertificateError>> {
   if (!isAdmin(actor)) return err(certificateError("forbidden"));
   const code = normalizeCertificateCode(input.code);
   if (!code) return err(certificateError("invalid-code"));
-  const checkedName = validateRecipientName(input.recipientName);
+
+  let nameMode: "person" | "organization" = "person";
+  if (deps.templates) {
+    const existing = await deps.certificates.findByCode(code);
+    if (!existing.ok) return err(certificateError("unknown"));
+    if (!existing.value) return err(certificateError("not-found"));
+    const tpl = await deps.templates.getForEdition(existing.value.eventId, existing.value.templateId);
+    if (tpl.ok && tpl.value) nameMode = tpl.value.recipientNameMode ?? "person";
+  }
+
+  const checkedName = validateRecipientName(input.recipientName, nameMode);
   if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
 
   const updated = await deps.certificates.rename(code, checkedName.value, deps.now());
@@ -485,8 +513,6 @@ export async function issueManualCertificate(
 ): Promise<Result<IssuedCertificate, CertificateError>> {
   if (!isAdmin(actor)) return err(certificateError("forbidden"));
   if (!isTemplateId(input.templateId)) return err(certificateError("not-found"));
-  const checkedName = validateRecipientName(input.recipientName);
-  if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
 
   const rawEmail = (input.recipientEmail ?? "").trim().toLowerCase();
   if (rawEmail !== "" && !SIMPLE_EMAIL.test(rawEmail)) return err(certificateError("invalid-eligibility"));
@@ -496,6 +522,9 @@ export async function issueManualCertificate(
   if (!templateResult.ok || !editionResult.ok) return err(certificateError("unknown"));
   if (!templateResult.value) return err(certificateError("not-found"));
   if (!templateResult.value.background) return err(certificateError("missing-background"));
+
+  const checkedName = validateRecipientName(input.recipientName, templateResult.value.recipientNameMode ?? "person");
+  if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
 
   const issued = await deps.certificates.issueManual({
     eventId: editionResult.value.id,
@@ -515,4 +544,176 @@ export async function issueManualCertificate(
     details: { templateId: templateResult.value.id, recipientName: issued.value.recipientName },
   });
   return ok(issued.value);
+}
+
+/**
+ * Creates any missing standard templates (`participacion`, `speaker`, `voluntario`, `sponsor`, `organizador`)
+ * as drafts in the working edition, cloning field coordinates and metadata from `participacion` when present.
+ * Existing templates are never overwritten.
+ */
+export async function seedStandardCertificateTemplates(
+  deps: Pick<CertificateDeps, "templates" | "editions" | "audit" | "now">,
+  actor: CertificateAdminActor,
+): Promise<Result<{ created: readonly CertificateTemplate[]; skipped: readonly string[] }, CertificateError>> {
+  if (!isAdmin(actor)) return err(certificateError("forbidden"));
+  const [existingResult, editionResult] = await Promise.all([deps.templates.list(), deps.editions.current()]);
+  if (!existingResult.ok || !editionResult.ok) return err(certificateError("unknown"));
+
+  const existing = existingResult.value;
+  const existingIds = new Set(existing.map((tpl) => tpl.id));
+  const reference = existing.find((tpl) => tpl.id === "participacion") ?? existing[0] ?? null;
+
+  const presets = standardCertificateTemplates({
+    editionName: editionResult.value.name,
+    organizationName: reference?.organizationName ?? "GDG Tacna",
+    linkedinOrganizationId: reference?.linkedinOrganizationId ?? null,
+    issueDateText: reference?.issueDateText ?? null,
+    issueDate: reference?.issueDate ?? editionResult.value.startsAt ?? null,
+    baseWidth: reference?.width,
+    baseHeight: reference?.height,
+    baseFields: reference?.fields,
+  });
+
+  let nextOrder = existing.reduce((max, item) => Math.max(max, item.order), -1) + 1;
+  const now = deps.now();
+  const created: CertificateTemplate[] = [];
+  const skipped: string[] = [];
+
+  for (const preset of presets) {
+    if (existingIds.has(preset.id)) {
+      skipped.push(preset.id);
+      continue;
+    }
+    const checked = validateTemplateDraft(preset.draft);
+    if (!checked.ok) return checked;
+    const template: CertificateTemplate = {
+      id: preset.id,
+      ...checked.value,
+      background: null,
+      order: nextOrder,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const saved = await deps.templates.create(template);
+    if (!saved.ok) {
+      if (saved.error.code === "already-exists") {
+        skipped.push(preset.id);
+        continue;
+      }
+      return err(certificateError("unknown"));
+    }
+    nextOrder += 1;
+    created.push(template);
+  }
+
+  if (created.length > 0) {
+    deps.templates.invalidate?.();
+    await recordAudit(deps, {
+      action: "certificate.templates.seeded",
+      actorUid: actor.uid,
+      targetUid: editionResult.value.id,
+      details: { created: created.map((tpl) => tpl.id).join(","), count: String(created.length) },
+    });
+  }
+
+  return ok({ created, skipped });
+}
+
+/** Lists every persistent recognition role record (`volunteer`, `sponsor`, `organizer`) in the working edition. */
+export async function listEditionRecognitions(
+  deps: Pick<CertificateDeps, "recognitions">,
+  actor: CertificateAdminActor,
+): Promise<Result<readonly CertificateRecognitionEntry[], CertificateError>> {
+  if (!isAdmin(actor)) return err(certificateError("forbidden"));
+  if (!deps.recognitions) return ok([]);
+  const listed = await deps.recognitions.list();
+  return listed.ok ? ok(listed.value) : err(certificateError("unknown"));
+}
+
+/** Saves (creates or replaces) one person's persistent recognition roles in the working edition. Audited. */
+export async function saveEditionRecognition(
+  deps: Pick<CertificateDeps, "recognitions" | "audit" | "now">,
+  actor: CertificateAdminActor,
+  input: { email: string; roles: readonly CertificateRecognitionRole[]; displayNames?: Readonly<Record<string, string | null | undefined>> },
+): Promise<Result<CertificateRecognitionEntry, CertificateError>> {
+  if (!isAdmin(actor)) return err(certificateError("forbidden"));
+  if (!deps.recognitions) return err(certificateError("unknown"));
+
+  const checked = validateRecognitionInput(input);
+  if (!checked.ok) return checked;
+
+  const saved = await deps.recognitions.upsert({ ...checked.value, now: deps.now() });
+  if (!saved.ok) return err(certificateError("unknown"));
+
+  await recordAudit(deps, {
+    action: "certificate.role.saved",
+    actorUid: actor.uid,
+    targetUid: saved.value.email,
+    details: { roles: saved.value.roles.join(","), sponsorName: saved.value.displayNames.sponsor ?? null },
+  });
+  return ok(saved.value);
+}
+
+/** Bulk-adds a single recognition role (`volunteer`, `sponsor`, or `organizer`) to pasted emails, merging with existing roles. */
+export async function addEditionRecognitionsBatch(
+  deps: Pick<CertificateDeps, "recognitions" | "audit" | "now">,
+  actor: CertificateAdminActor,
+  input: { role: CertificateRecognitionRole; rawLines: string },
+): Promise<Result<{ saved: readonly CertificateRecognitionEntry[]; invalid: readonly string[] }, CertificateError>> {
+  if (!isAdmin(actor)) return err(certificateError("forbidden"));
+  if (!deps.recognitions) return err(certificateError("unknown"));
+
+  const parsed = parseRecognitionBatch(input.rawLines);
+  if (parsed.entries.length === 0) return err(certificateError("invalid-eligibility"));
+
+  const now = deps.now();
+  const saved: CertificateRecognitionEntry[] = [];
+  for (const row of parsed.entries) {
+    let displayNames: Partial<Record<CertificateRecognitionRole, string>> | undefined;
+    if (row.displayName) {
+      const checkedName = validateRecipientName(row.displayName, "organization");
+      if (!checkedName.ok) return err(certificateError("invalid-recipient-name"));
+      displayNames = { [input.role]: checkedName.value };
+    }
+    const added = await deps.recognitions.addRoles({
+      email: row.email,
+      roles: [input.role],
+      displayNames,
+      now,
+    });
+    if (!added.ok) return err(certificateError("unknown"));
+    saved.push(added.value);
+  }
+
+  await recordAudit(deps, {
+    action: "certificate.role.saved",
+    actorUid: actor.uid,
+    targetUid: `batch:${input.role}`,
+    details: { role: input.role, count: String(saved.length) },
+  });
+  return ok({ saved, invalid: parsed.invalid });
+}
+
+/** Removes a person's persistent recognition roles record in the working edition. Audited. */
+export async function removeEditionRecognition(
+  deps: Pick<CertificateDeps, "recognitions" | "audit" | "now">,
+  actor: CertificateAdminActor,
+  input: { email: string },
+): Promise<Result<{ email: string }, CertificateError>> {
+  if (!isAdmin(actor)) return err(certificateError("forbidden"));
+  if (!deps.recognitions) return err(certificateError("unknown"));
+
+  const email = normalizeRecognitionEmail(input.email);
+  if (!email) return err(certificateError("invalid-eligibility"));
+
+  const removed = await deps.recognitions.remove(email);
+  if (!removed.ok) return err(certificateError("unknown"));
+
+  await recordAudit(deps, {
+    action: "certificate.role.removed",
+    actorUid: actor.uid,
+    targetUid: email,
+    details: {},
+  });
+  return ok({ email });
 }

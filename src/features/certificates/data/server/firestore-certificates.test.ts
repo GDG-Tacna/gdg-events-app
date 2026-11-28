@@ -25,11 +25,12 @@ describe("certificate mappers", () => {
       linkedinOrganizationId: "12345",
       issueDateText: "22 de Noviembre del 2026",
       issueDate: NOW,
+      recipientNameMode: "organization",
       background: { path: BG_PATH, url: `/media/${BG_PATH}` },
       width: DEFAULT_TEMPLATE_WIDTH,
       height: DEFAULT_TEMPLATE_HEIGHT,
       fields: defaultCertificateFields(),
-      eligibility: defaultCertificateEligibility(),
+      eligibility: { ...defaultCertificateEligibility(), includeRecognitionRoles: ["sponsor"] },
       published: true,
       order: 0,
       createdAt: NOW,
@@ -42,7 +43,9 @@ describe("certificate mappers", () => {
 
     const mapped = mapTemplateDoc("asistente", doc);
     expect(mapped?.background).toEqual({ path: BG_PATH, url: `/media/${BG_PATH}` });
+    expect(mapped?.recipientNameMode).toBe("organization");
     expect(mapped?.eligibility.allowedTickets).toEqual(["pro", "premium"]);
+    expect(mapped?.eligibility.includeRecognitionRoles).toEqual(["sponsor"]);
   });
 
   it("round-trips an issued certificate document", () => {

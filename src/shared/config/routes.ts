@@ -73,9 +73,10 @@ export const ROUTES = {
   adminRaffle: "/admin/sorteo",
   /** Live polls: prepared as drafts, opened one at a time, with their results. */
   adminPolls: "/admin/encuestas",
-  /** Event certificates: visual templates, eligibility rules and issued certificates. */
+  /** Event certificates: visual templates, eligibility rules, edition recognition roles and issued certificates. */
   adminCertificates: "/admin/certificados",
   adminCertificatesIssued: "/admin/certificados/emitidos",
+  adminCertificatesRoles: "/admin/certificados/puestos",
   adminEvent: "/admin/eventos",
   /** Signed-in user's certificates portal across current and past editions. */
   certificates: "/certificados",

@@ -1,4 +1,4 @@
-import type { CertificateFieldPlacement } from "./template";
+import type { CertificateFieldPlacement, RecipientNameMode } from "./template";
 
 /** Stored certificate record (`certificates/{code}`): full internal record including server-only owner fields. */
 export interface IssuedCertificate {
@@ -64,6 +64,7 @@ export interface ClaimableCertificateItem {
   credentialTitle: string;
   organizationName: string;
   issueDateText: string | null;
+  recipientNameMode: RecipientNameMode;
   suggestedName: string;
   render: CertificateRenderSpec;
 }

@@ -2,6 +2,7 @@ import type { RecordImages } from "@/features/media";
 import type { Result } from "@/shared/lib/result";
 import type { IssuedCertificate } from "./certificate";
 import type { EligibilityCandidate } from "./eligibility";
+import type { CertificateRecognitionEntry, CertificateRecognitionRole } from "./recognition";
 import type { CertificateTemplate } from "./template";
 
 export interface CertificateEditionInfo {
@@ -74,10 +75,37 @@ export interface CertificateStore {
   ): Promise<Result<{ before: IssuedCertificate; after: IssuedCertificate } | null, { code: string }>>;
 }
 
+/** Per-edition persistent recognition roles repository (`events/{eventId}/certificateRoles/{encodedEmail}`). */
+export interface CertificateRecognitionStore {
+  list(): Promise<Result<readonly CertificateRecognitionEntry[], { code: string }>>;
+  upsert(input: {
+    email: string;
+    roles: readonly CertificateRecognitionRole[];
+    displayNames: Partial<Record<CertificateRecognitionRole, string>>;
+    now: Date;
+  }): Promise<Result<CertificateRecognitionEntry, { code: string }>>;
+  /** Merges new roles and optional display names into an existing record without dropping previously granted roles. */
+  addRoles(input: {
+    email: string;
+    roles: readonly CertificateRecognitionRole[];
+    displayNames?: Partial<Record<CertificateRecognitionRole, string>>;
+    now: Date;
+  }): Promise<Result<CertificateRecognitionEntry, { code: string }>>;
+  remove(email: string): Promise<Result<void, { code: string }>>;
+}
+
 /** Reads what is needed to evaluate eligibility and suggest a full name for one user in one edition. */
 export interface EligibilityLookup {
   lookup(input: { eventId: string; uid: string; email: string | null }): Promise<
-    Result<{ candidate: EligibilityCandidate; ticketHolderName: string | null; speakerName: string | null }, { code: string }>
+    Result<
+      {
+        candidate: EligibilityCandidate;
+        ticketHolderName: string | null;
+        speakerName: string | null;
+        recognitionDisplayNames?: Partial<Record<CertificateRecognitionRole, string>>;
+      },
+      { code: string }
+    >
   >;
 }
 
@@ -92,6 +120,9 @@ export type CertificateAuditAction =
   | "certificate.template.published"
   | "certificate.template.unpublished"
   | "certificate.template.deleted"
+  | "certificate.templates.seeded"
+  | "certificate.role.saved"
+  | "certificate.role.removed"
   | "certificate.renamed"
   | "certificate.revoked"
   | "certificate.reinstated"
@@ -126,6 +157,7 @@ export interface CertificateUserActor {
 export interface CertificateDeps {
   templates: CertificateTemplateStore;
   certificates: CertificateStore;
+  recognitions?: CertificateRecognitionStore;
   eligibility: EligibilityLookup;
   editions: CertificateEditionInfoReader;
   images: RecordImages;

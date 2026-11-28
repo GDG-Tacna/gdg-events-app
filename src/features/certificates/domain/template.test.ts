@@ -57,13 +57,41 @@ describe("template validation", () => {
     expect(parsed.invalid).toEqual(["invalid-email"]);
   });
 
-  it("refuses manual mode when no emails, speakers or team roles are selected", () => {
+  it("refuses manual mode when no emails, speakers, recognition or team roles are selected", () => {
     expect(
       validateTemplateDraft(
         validDraft({
-          eligibility: { mode: "manual", allowedTickets: [], includeSpeakers: false, includeTeamRoles: [], allowedEmails: [], requireAttendance: false },
+          eligibility: {
+            mode: "manual",
+            allowedTickets: [],
+            includeSpeakers: false,
+            includeTeamRoles: [],
+            includeRecognitionRoles: [],
+            allowedEmails: [],
+            requireAttendance: false,
+          },
         }),
       ),
     ).toEqual({ ok: false, error: { code: "invalid-eligibility" } });
+
+    const sponsorDraft = validateTemplateDraft(
+      validDraft({
+        recipientNameMode: "organization",
+        eligibility: {
+          mode: "manual",
+          allowedTickets: [],
+          includeSpeakers: false,
+          includeTeamRoles: [],
+          includeRecognitionRoles: ["sponsor"],
+          allowedEmails: [],
+          requireAttendance: false,
+        },
+      }),
+    );
+    expect(sponsorDraft.ok).toBe(true);
+    if (sponsorDraft.ok) {
+      expect(sponsorDraft.value.recipientNameMode).toBe("organization");
+      expect(sponsorDraft.value.eligibility.includeRecognitionRoles).toEqual(["sponsor"]);
+    }
   });
 });

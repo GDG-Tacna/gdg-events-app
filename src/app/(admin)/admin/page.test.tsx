@@ -7,6 +7,8 @@ import { axe } from "@/test-utils/axe";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/app-shell/composition/insights.server", () => ({ insightsDeps: { marker: "insights" } }));
+const readUserCertificates = vi.hoisted(() => vi.fn());
+vi.mock("@/app-shell/composition/certificates.server", () => ({ readUserCertificates }));
 
 const guards = { requireRole: vi.fn(), teamPlayState: vi.fn() };
 vi.mock("@/app-shell/guards", () => guards);
@@ -30,6 +32,7 @@ describe("admin home page", () => {
     guards.teamPlayState.mockResolvedValue("off");
     insightsServer.getInsights.mockResolvedValue({ ok: true, value: OVERVIEW });
     permissions.sectionLevels.mockResolvedValue(Object.fromEntries(ADMIN_SECTIONS.map((section) => [section, "edit"])));
+    readUserCertificates.mockResolvedValue({ ok: true, value: { claimable: [], issued: [] } });
   });
 
   it("checks the admin role itself and reads the numbers as that admin", async () => {
@@ -131,6 +134,17 @@ describe("admin home page", () => {
       "/admin/zonas",
       "/admin/mapa",
     ]);
+  });
+
+  it("shows a direct link and card to /certificados when the admin or organizer has claimable or issued certificates", async () => {
+    readUserCertificates.mockResolvedValue({
+      ok: true,
+      value: { claimable: [{ templateId: "organizador" }], issued: [] },
+    });
+    render(await AdminHomePage());
+
+    expect(screen.getByRole("link", { name: copy.certificates.title })).toHaveAttribute("href", "/certificados");
+    expect(screen.getByRole("link", { name: copy.certificates.dashboardCard.open })).toHaveAttribute("href", "/certificados");
   });
 
   it("has no detectable accessibility violations", async () => {

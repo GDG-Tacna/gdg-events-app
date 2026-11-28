@@ -134,7 +134,9 @@ function ClaimCertificateCard({
   const [pending, setPending] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
-  const check = validateRecipientName(fullName);
+  const nameMode = item.recipientNameMode ?? "person";
+  const isOrganization = nameMode === "organization";
+  const check = validateRecipientName(fullName, nameMode);
   const fieldError = touched && !check.ok ? NAME_ERRORS[check.error] : null;
   const origin = useResolvedOrigin(baseUrl);
 
@@ -146,7 +148,7 @@ function ClaimCertificateCard({
     if (!check.ok) return;
 
     const confirmed = await confirm({
-      title: t.confirmTitle,
+      title: isOrganization ? t.orgConfirmTitle : t.confirmTitle,
       description: interpolate(t.confirmBody, { name: check.value }),
       confirmLabel: t.confirmAction,
       tone: "default",
@@ -192,14 +194,14 @@ function ClaimCertificateCard({
 
       <form onSubmit={handleSubmit} noValidate className="gap-space-4 flex flex-col">
         <TextField
-          label={t.nameLabel}
-          placeholder={t.namePlaceholder}
-          hint={t.nameHint}
+          label={isOrganization ? t.orgNameLabel : t.nameLabel}
+          placeholder={isOrganization ? t.orgNamePlaceholder : t.namePlaceholder}
+          hint={isOrganization ? t.orgNameHint : t.nameHint}
           error={fieldError}
           value={fullName}
           maxLength={RECIPIENT_NAME_MAX}
           disabled={pending}
-          autoComplete="name"
+          autoComplete={isOrganization ? "organization" : "name"}
           onChange={(event) => {
             setFullName(event.target.value);
             setServerError(null);

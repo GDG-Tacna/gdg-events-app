@@ -52,6 +52,7 @@ describe("evaluateEligibility", () => {
       allowedTickets: ["pro", "premium"] as const,
       includeSpeakers: true,
       includeTeamRoles: ["staff"] as const,
+      includeRecognitionRoles: [] as const,
       allowedEmails: ["guest@example.com"],
       requireAttendance: true,
     };
@@ -97,5 +98,59 @@ describe("evaluateEligibility", () => {
       eligible: true,
       via: "speaker",
     });
+  });
+
+  it("matches persistent edition recognition roles (volunteer, sponsor, organizer) even after staff role is revoked", () => {
+    const volunteerRule = {
+      ...defaultCertificateEligibility(),
+      mode: "manual" as const,
+      includeRecognitionRoles: ["volunteer"] as const,
+    };
+    const sponsorRule = {
+      ...defaultCertificateEligibility(),
+      mode: "manual" as const,
+      includeRecognitionRoles: ["sponsor"] as const,
+    };
+    const organizerRule = {
+      ...defaultCertificateEligibility(),
+      mode: "manual" as const,
+      includeRecognitionRoles: ["organizer"] as const,
+    };
+
+    // Demoted volunteer (editionTeamRole === null, plain attendee) keeps eligibility via recognitionRoles.
+    expect(
+      evaluateEligibility(
+        { published: true, background: BG, eligibility: volunteerRule },
+        baseCandidate({ editionTeamRole: null, recognitionRoles: ["volunteer"] }),
+      ),
+    ).toEqual({ eligible: true, via: "recognition" });
+    expect(
+      evaluateEligibility(
+        { published: true, background: BG, eligibility: sponsorRule },
+        baseCandidate({ editionTeamRole: null, recognitionRoles: ["volunteer"] }),
+      ),
+    ).toEqual({ eligible: false, reason: "not-eligible" });
+
+    // Sponsor matches only sponsor template.
+    expect(
+      evaluateEligibility(
+        { published: true, background: BG, eligibility: sponsorRule },
+        baseCandidate({ editionTeamRole: null, recognitionRoles: ["sponsor"] }),
+      ),
+    ).toEqual({ eligible: true, via: "recognition" });
+
+    // Organizer matches either via persistent recognition or via active editionTeamRole === "organizer".
+    expect(
+      evaluateEligibility(
+        { published: true, background: BG, eligibility: organizerRule },
+        baseCandidate({ editionTeamRole: null, recognitionRoles: ["organizer"] }),
+      ),
+    ).toEqual({ eligible: true, via: "recognition" });
+    expect(
+      evaluateEligibility(
+        { published: true, background: BG, eligibility: organizerRule },
+        baseCandidate({ editionTeamRole: "organizer", recognitionRoles: [] }),
+      ),
+    ).toEqual({ eligible: true, via: "recognition" });
   });
 });

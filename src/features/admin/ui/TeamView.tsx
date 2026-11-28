@@ -5,9 +5,16 @@ import { useState, type FormEvent } from "react";
 import { copy } from "@/shared/copy/es";
 import { interpolate } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
-import { Button, Card, EditionTag, FormDialog, Icon, InlineAlert, TextField } from "@/shared/ui";
+import { Button, Card, EditionTag, FormDialog, Icon, InlineAlert, SelectField, TextField } from "@/shared/ui";
 import { MANAGED_ROLES, normalizeEmail, type ManagedRole, type TeamMember } from "../domain/team";
-import type { GrantRoleAction, RevokeRoleAction, SetStaffScopeAction, StationOption } from "./actions";
+import type {
+  DemoteStaffAction,
+  GrantRoleAction,
+  RevokeRoleAction,
+  SetStaffScopeAction,
+  StaffRecognitionChoice,
+  StationOption,
+} from "./actions";
 import { StaffScopeDialog, describeScope } from "./StaffScopeDialog";
 import { useTeamActions } from "./use-team-actions";
 
@@ -17,6 +24,8 @@ export interface TeamViewProps {
   currentUid: string;
   grant: GrantRoleAction;
   revoke: RevokeRoleAction;
+  /** Bulk transition of staff members back to cadets while preserving certificate recognition. */
+  demoteStaff?: DemoteStaffAction;
   /** The roles the viewer may give and take away: all for an admin, only staff for an organizer. */
   assignable?: readonly ManagedRole[];
   /** The edition whose staff and organizers are listed (admins are global). */
@@ -71,7 +80,7 @@ function RoleChoice({ value, onChange, disabled, roles }: { value: ManagedRole; 
  * who manages staff can change in a dialog. The viewer only manages the roles it may (an organizer: staff). The server
  * decides everything.
  */
-export function TeamView({ members, currentUid, grant, revoke, assignable = MANAGED_ROLES, eventId, staffScopes = {}, stations = [], setScope }: TeamViewProps) {
+export function TeamView({ members, currentUid, grant, revoke, demoteStaff, assignable = MANAGED_ROLES, eventId, staffScopes = {}, stations = [], setScope }: TeamViewProps) {
   const router = useRouter();
   const { status, notice, grantRole, revokeRole, clearNotice } = useTeamActions(grant, revoke, () => router.refresh());
 
@@ -81,10 +90,17 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
   const [role, setRole] = useState<ManagedRole>(assignable[0] ?? "staff");
   const [touched, setTouched] = useState(false);
   const [removing, setRemoving] = useState<TeamMember | null>(null);
+  const [preserveRecognition, setPreserveRecognition] = useState<StaffRecognitionChoice>("volunteer");
+  const [preserveBrand, setPreserveBrand] = useState("");
   const [scoping, setScoping] = useState<TeamMember | null>(null);
   const [scopeNotice, setScopeNotice] = useState<string | null>(null);
+  const [demotingOpen, setDemotingOpen] = useState(false);
+  const [demoteBusy, setDemoteBusy] = useState(false);
+  const [demoteError, setDemoteError] = useState<string | null>(null);
+  const [demoteChoices, setDemoteChoices] = useState<Record<string, { recognition: StaffRecognitionChoice; displayName: string }>>({});
 
-  const busy = status !== "idle";
+  const staffMembers = members.filter((member) => member.role === "staff" && member.uid !== currentUid);
+  const busy = status !== "idle" || demoteBusy;
   const emailError = touched && normalizeEmail(email) === null ? t.errors["invalid-email"] : null;
   const needle = fold(query.trim());
   const shown = members.filter((member) => fold(`${member.displayName ?? ""} ${member.email}`).includes(needle));
@@ -102,7 +118,61 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
   }
 
   async function handleRevoke() {
-    if (removing && (await revokeRole(removing.email))) setRemoving(null);
+    if (!removing) return;
+    const isStaff = removing.role === "staff";
+    const ok = await revokeRole(
+      removing.email,
+      isStaff
+        ? {
+            preserveRecognition,
+            certificateDisplayName: preserveRecognition === "sponsor" ? preserveBrand.trim() || null : null,
+          }
+        : undefined,
+    );
+    if (ok) {
+      setRemoving(null);
+      setPreserveBrand("");
+    }
+  }
+
+  function openDemoteDialog() {
+    clearNotice();
+    setScopeNotice(null);
+    setDemoteError(null);
+    const initial: Record<string, { recognition: StaffRecognitionChoice; displayName: string }> = {};
+    for (const member of staffMembers) {
+      initial[member.email] = { recognition: "volunteer", displayName: "" };
+    }
+    setDemoteChoices(initial);
+    setDemotingOpen(true);
+  }
+
+  async function handleDemoteAll(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!demoteStaff || busy || staffMembers.length === 0) return;
+    setDemoteBusy(true);
+    setDemoteError(null);
+    const entries = staffMembers.map((member) => {
+      const choice = demoteChoices[member.email] ?? { recognition: "volunteer" as const, displayName: "" };
+      return {
+        email: member.email,
+        recognition: choice.recognition,
+        displayName: choice.recognition === "sponsor" ? choice.displayName.trim() || null : null,
+      };
+    });
+    const result = await demoteStaff({ entries }).catch(() => ({ ok: false as const, code: "unknown" as const }));
+    setDemoteBusy(false);
+    if (!result.ok) {
+      setDemoteError(t.errors[result.code]);
+      return;
+    }
+    setDemotingOpen(false);
+    setScopeNotice(
+      result.failed.length > 0
+        ? interpolate(t.demoteAllPartial, { demoted: String(result.demoted), failed: String(result.failed.length) })
+        : interpolate(t.demoteAllDone, { demoted: String(result.demoted), preserved: String(result.preserved) }),
+    );
+    router.refresh();
   }
 
   return (
@@ -113,17 +183,24 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
           <p className="type-body text-muted-foreground">{t.subtitle}</p>
           {eventId ? <EditionTag eventId={eventId} /> : null}
         </div>
-        <Button
-          icon="plus"
-          disabled={busy}
-          onClick={() => {
-            clearNotice();
-            setScopeNotice(null);
-            setGranting(true);
-          }}
-        >
-          {t.grantOpen}
-        </Button>
+        <div className="gap-space-2 flex flex-wrap">
+          {demoteStaff && assignable.includes("staff") && staffMembers.length > 0 ? (
+            <Button variant="secondary" disabled={busy} onClick={openDemoteDialog}>
+              {t.demoteAllOpen}
+            </Button>
+          ) : null}
+          <Button
+            icon="plus"
+            disabled={busy}
+            onClick={() => {
+              clearNotice();
+              setScopeNotice(null);
+              setGranting(true);
+            }}
+          >
+            {t.grantOpen}
+          </Button>
+        </div>
       </header>
 
       {notice?.kind === "success" || scopeNotice ? (
@@ -188,6 +265,8 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
                     onClick={() => {
                       clearNotice();
                       setScopeNotice(null);
+                      setPreserveRecognition("volunteer");
+                      setPreserveBrand("");
                       setRemoving(member);
                     }}
                     className="text-muted-foreground hover:text-danger-ink hover:bg-secondary focus-visible:ring-ring grid size-11 shrink-0 place-items-center rounded-md focus-visible:ring-[3px] focus-visible:outline-none disabled:opacity-50"
@@ -256,8 +335,33 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
         title={t.confirmTitle}
         description={removing ? interpolate(t.confirmRevoke, { email: removing.email }) : undefined}
       >
-        <div className="gap-space-3 flex flex-col">
+        <div className="gap-space-4 flex flex-col">
           {notice?.kind === "error" ? <InlineAlert>{notice.text}</InlineAlert> : null}
+          {removing?.role === "staff" ? (
+            <div className="gap-space-3 flex flex-col">
+              <SelectField
+                label={t.preserveLegend}
+                hint={t.preserveHelp}
+                value={preserveRecognition}
+                disabled={busy}
+                options={(["volunteer", "sponsor", "none"] as const).map((choice) => ({
+                  value: choice,
+                  label: t.recognitions[choice],
+                }))}
+                onChange={(event) => setPreserveRecognition(event.target.value as StaffRecognitionChoice)}
+              />
+              {preserveRecognition === "sponsor" ? (
+                <TextField
+                  label={t.preserveBrandLabel}
+                  placeholder={t.preserveBrandPlaceholder}
+                  value={preserveBrand}
+                  maxLength={90}
+                  disabled={busy}
+                  onChange={(event) => setPreserveBrand(event.target.value)}
+                />
+              ) : null}
+            </div>
+          ) : null}
           <div className="gap-space-3 flex flex-wrap">
             <Button variant="secondary" icon="trash" loading={status === "revoking"} onClick={() => void handleRevoke()}>
               {status === "revoking" ? t.revoking : t.confirm}
@@ -268,6 +372,72 @@ export function TeamView({ members, currentUid, grant, revoke, assignable = MANA
           </div>
         </div>
       </FormDialog>
+
+      {demoteStaff ? (
+        <FormDialog
+          open={demotingOpen}
+          onOpenChange={(open) => {
+            if (!open && !busy) setDemotingOpen(false);
+          }}
+          title={t.demoteAllTitle}
+          description={t.demoteAllHelp}
+        >
+          <form onSubmit={handleDemoteAll} noValidate className="gap-space-4 flex flex-col">
+            {demoteError ? <InlineAlert>{demoteError}</InlineAlert> : null}
+            <ul className="gap-space-3 max-h-[50dvh] overflow-y-auto flex flex-col pr-1">
+              {staffMembers.map((member) => {
+                const choice = demoteChoices[member.email] ?? { recognition: "volunteer" as const, displayName: "" };
+                return (
+                  <li key={member.uid} className="border-line-strong bg-bg-deep p-space-3 gap-space-2 flex flex-col rounded-md border">
+                    <div className="min-w-0">
+                      <p className="type-label text-foreground truncate">{member.displayName ?? member.email}</p>
+                      {member.displayName ? <p className="type-caption text-text-subtle truncate">{member.email}</p> : null}
+                    </div>
+                    <SelectField
+                      label={t.preserveLegend}
+                      value={choice.recognition}
+                      disabled={busy}
+                      options={(["volunteer", "sponsor", "none"] as const).map((item) => ({
+                        value: item,
+                        label: t.recognitions[item],
+                      }))}
+                      onChange={(event) =>
+                        setDemoteChoices((prev) => ({
+                          ...prev,
+                          [member.email]: { ...choice, recognition: event.target.value as StaffRecognitionChoice },
+                        }))
+                      }
+                    />
+                    {choice.recognition === "sponsor" ? (
+                      <TextField
+                        label={t.preserveBrandLabel}
+                        placeholder={t.preserveBrandPlaceholder}
+                        value={choice.displayName}
+                        maxLength={90}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setDemoteChoices((prev) => ({
+                            ...prev,
+                            [member.email]: { ...choice, displayName: event.target.value },
+                          }))
+                        }
+                      />
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="gap-space-3 flex flex-wrap">
+              <Button type="submit" loading={demoteBusy} disabled={busy}>
+                {demoteBusy ? t.demoteAllWorking : t.demoteAllSubmit}
+              </Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDemotingOpen(false)}>
+                {t.cancel}
+              </Button>
+            </div>
+          </form>
+        </FormDialog>
+      ) : null}
     </div>
   );
 }

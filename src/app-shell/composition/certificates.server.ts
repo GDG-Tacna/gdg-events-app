@@ -5,6 +5,7 @@ import { FirestoreAuditLog } from "@/features/admin/server";
 import {
   CachedCertificateTemplateStore,
   FirestoreCertificateEditionReader,
+  FirestoreCertificateRecognitionStore,
   FirestoreCertificateStore,
   FirestoreCertificateTemplateStore,
   FirestoreEligibilityLookup,
@@ -18,6 +19,7 @@ import { recordImages } from "./media.server";
 
 const templateStore = new CachedCertificateTemplateStore(new FirestoreCertificateTemplateStore(undefined, currentEditionOf));
 const certificateStore = new FirestoreCertificateStore(undefined, currentEditionOf);
+const recognitionStore = new FirestoreCertificateRecognitionStore(undefined, currentEditionOf);
 const eligibilityLookup = new FirestoreEligibilityLookup();
 const editionReader = new FirestoreCertificateEditionReader(undefined, currentEditionOf);
 
@@ -25,6 +27,7 @@ const editionReader = new FirestoreCertificateEditionReader(undefined, currentEd
 export const certificateDeps: CertificateDeps = {
   templates: templateStore,
   certificates: certificateStore,
+  recognitions: recognitionStore,
   eligibility: eligibilityLookup,
   editions: editionReader,
   images: recordImages,

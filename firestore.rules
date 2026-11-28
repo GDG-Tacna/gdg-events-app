@@ -133,11 +133,14 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
-      // Certificate templates and per-edition claim locks: server only (the app verifies eligibility and issues codes).
+      // Certificate templates, claim locks and persistent edition recognition roles: server only.
       match /certificateTemplates/{template} {
         allow read, write: if false;
       }
       match /certificateClaims/{claim} {
+        allow read, write: if false;
+      }
+      match /certificateRoles/{entry} {
         allow read, write: if false;
       }
 
