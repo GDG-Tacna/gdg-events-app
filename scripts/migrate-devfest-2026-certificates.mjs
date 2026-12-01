@@ -69,7 +69,7 @@ const RODRIGO = {
   recipientName: "Rodrigo Pedro Dueñas del Carpio",
 };
 
-const ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // same as CERTIFICATE_CODE_ALPHABET (no L)
 function generateCode() {
   const bytes = randomBytes(10);
   let chars = "";
